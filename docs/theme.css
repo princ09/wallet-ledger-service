@@ -12,4 +12,5 @@ table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,t
 .up{color:var(--up)}.dn{color:var(--dn)}.mut{color:var(--mut)}code,pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}
 pre{background:#0a0e16;border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;margin:0;max-height:300px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.badge{font-size:11px;padding:2px 7px;border-radius:99px;border:1px solid var(--line);color:var(--mut)}
+.cols,.cols2{display:grid;gap:14px}
 @media(min-width:900px){.cols{grid-template-columns:2fr 1fr}.cols2{grid-template-columns:1fr 1fr}}
