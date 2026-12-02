@@ -1,0 +1,30 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wallet Ledger Service</title><link rel="stylesheet" href="theme.css"></head><body>
+<header><h1>Wallet &amp; Ledger Service</h1><span class="sub">Double-entry ledger · idempotency keys · holds · refunds · retries (engine runs in your browser)</span></header>
+<main><div class="cols2">
+<div class="panel"><h2>Balances</h2><table id="bal"><thead><tr><th>Account</th><th>Balance</th><th>Available</th></tr></thead><tbody></tbody></table><p id="audit" class="mut"></p></div>
+<div class="panel"><h2>Operation</h2>
+ <div class="row"><select id="op"><option value="transfer">transfer</option><option value="deposit">deposit</option><option value="withdraw">withdraw</option><option value="authorize">authorize (hold)</option><option value="capture">capture hold</option><option value="refund">refund tx</option></select>
+ <select id="from"></select><select id="to"></select><input id="amt" type="number" value="100" style="width:90px" title="amount in rupees"><input id="ref" placeholder="tx_ / hold_ id" style="width:110px"></div>
+ <div class="row" style="margin-top:8px"><input id="key" style="width:210px" title="Idempotency-Key"><button class="sec" id="newkey">new key</button><button id="run">Send</button><button class="sec" id="dbl">Send twice (same key)</button><button class="sec" id="flaky">Flaky network + retry</button></div>
+ <pre id="log" style="margin-top:10px;min-height:120px"></pre></div></div>
+<div class="panel"><h2>Journal (immutable entries)</h2><table id="j"><thead><tr><th>Entry</th><th>Tx</th><th>Type</th><th>Account</th><th>Amount</th></tr></thead><tbody></tbody></table></div>
+<p class="mut">Amounts are stored as integer paise. Every transaction posts balancing debit/credit entries; the audit line sums all entries to zero. Source: <a href="https://github.com/princ09/wallet-ledger-service">github.com/princ09/wallet-ledger-service</a></p></main>
+<script type="module">
+import { Ledger, withRetry } from './ledger.js';
+const $=id=>document.getElementById(id), L=new Ledger(), names=['alice','bob','carol'];
+names.forEach(n=>L.openAccount(n)); L.deposit('seed-a','alice',500000); L.deposit('seed-b','bob',200000);
+for(const s of ['from','to']) $(s).innerHTML=names.map(n=>`<option>${n}</option>`).join(''); $('to').selectedIndex=1;
+const rs=p=>(p/100).toFixed(2); const nk=()=>$('key').value='key-'+Math.random().toString(36).slice(2,9); nk();
+const log=m=>{ $('log').textContent=m+'\n'+$('log').textContent; };
+function exec(){ const k=$('key').value, a=Math.round(+$('amt').value*100), f=$('from').value, t=$('to').value, r=$('ref').value.trim();
+ switch($('op').value){case 'transfer':return L.transfer(k,f,t,a);case 'deposit':return L.deposit(k,f,a);case 'withdraw':return L.withdraw(k,f,a);case 'authorize':return L.authorize(k,f,a);case 'capture':return L.capture(k,r,t);case 'refund':return L.refund(k,r);} }
+function go(){ try{ const x=exec(); log((x.replayed?'REPLAYED (no new money moved) ':'OK ')+JSON.stringify(x.tx?.id||x.hold?.id)); }catch(e){ log('ERROR '+(e.code||e.message)+(e.message!==e.code?': '+e.message:'')); } draw(); }
+function draw(){ $('bal').tBodies[0].innerHTML=names.map(n=>`<tr><td>${n}</td><td>${rs(L.balance(n))}</td><td>${rs(L.available(n))}</td></tr>`).join('');
+ const au=L.audit(); $('audit').innerHTML=`Audit: ${au.entries} entries, sum = ${au.total} → <b class="${au.ok?'up':'dn'}">${au.ok?'balanced':'BROKEN'}</b>`;
+ $('j').tBodies[0].innerHTML=L.entries.slice(-12).reverse().map(e=>`<tr><td>${e.id}</td><td>${e.txId}</td><td>${L.txs.get(e.txId).type}</td><td>${e.account}</td><td class="${e.amount>0?'up':'dn'}">${rs(e.amount)}</td></tr>`).join(''); }
+$('run').onclick=go; $('newkey').onclick=nk; $('dbl').onclick=()=>{go();go();};
+$('flaky').onclick=async()=>{ const k=$('key').value; let fails=0; const a=Math.round(+$('amt').value*100), f=$('from').value, t=$('to').value;
+ // The "network" drops the response of the first 2 calls AFTER the server applied them. Retrying with the same key is safe.
+ try{ const r=await withRetry(async(i)=>{ const x=L.transfer(k,f,t,a); if(i<2){ fails++; log(`attempt ${i+1}: server applied it but response was lost (${x.replayed?'replay':'first apply'})`); throw new Error('timeout'); } return x; },{base:150,retries:4}); log(`attempt ${fails+1}: success, replayed=${r.replayed}. Money moved once.`); }catch(e){ log('gave up: '+e.message); } draw(); };
+draw();
+</script></body></html>
