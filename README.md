@@ -2,7 +2,8 @@
 
 A small payments core: double-entry ledger, idempotent operations, holds (authorise / capture / void), refunds and a retry helper with exponential backoff and jitter. REST API with zero dependencies.
 
-**Live demo (engine in the browser):** https://princ09.github.io/wallet-ledger-service/
+**Live demo:** https://princ09.github.io/wallet-ledger-service/ (switch "Engine" to run against the real Node API)
+**Live API (Render free tier, cold start up to ~50 s, in-memory, resets on restart):** https://wallet-ledger-service-z8ok.onrender.com (`/health`, `/journal`, `/audit`)
 
 ## Guarantees (all covered by tests)
 - Integer minor units only, no floats.

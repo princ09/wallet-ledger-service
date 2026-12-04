@@ -1,6 +1,7 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wallet Ledger Service</title><link rel="stylesheet" href="theme.css"></head><body>
-<header><h1>Wallet &amp; Ledger Service</h1><span class="sub">Double-entry ledger · idempotency keys · holds · refunds · retries (engine runs in your browser)</span></header>
-<main><div class="cols2">
+<header><h1>Wallet &amp; Ledger Service</h1><span class="sub">Double-entry ledger · idempotency keys · holds · refunds · retries (engine runs in your browser or on a live Node API)</span></header>
+<main><div class="panel"><div class="row"><label class="mut">Engine <select id="mode"><option value="local">In my browser</option><option value="live">Live API on Render (Node server, free tier: first call can take ~50 s)</option></select></label><span id="mst" class="mut"></span></div></div>
+<div class="cols2">
 <div class="panel"><h2>Balances</h2><table id="bal"><thead><tr><th>Account</th><th>Balance</th><th>Available</th></tr></thead><tbody></tbody></table><p id="audit" class="mut"></p></div>
 <div class="panel"><h2>Operation</h2>
  <div class="row"><select id="op"><option value="transfer">transfer</option><option value="deposit">deposit</option><option value="withdraw">withdraw</option><option value="authorize">authorize (hold)</option><option value="capture">capture hold</option><option value="refund">refund tx</option></select>
@@ -11,20 +12,34 @@
 <p class="mut">Amounts are stored as integer paise. Every transaction posts balancing debit/credit entries; the audit line sums all entries to zero. Source: <a href="https://github.com/princ09/wallet-ledger-service">github.com/princ09/wallet-ledger-service</a></p></main>
 <script type="module">
 import { Ledger, withRetry } from './ledger.js';
-const $=id=>document.getElementById(id), L=new Ledger(), names=['alice','bob','carol'];
+const API='https://wallet-ledger-service-z8ok.onrender.com';
+const $=id=>document.getElementById(id), L=new Ledger(), names=['alice','bob','carol']; let live=false, seeded=false;
 names.forEach(n=>L.openAccount(n)); L.deposit('seed-a','alice',500000); L.deposit('seed-b','bob',200000);
 for(const s of ['from','to']) $(s).innerHTML=names.map(n=>`<option>${n}</option>`).join(''); $('to').selectedIndex=1;
 const rs=p=>(p/100).toFixed(2); const nk=()=>$('key').value='key-'+Math.random().toString(36).slice(2,9); nk();
 const log=m=>{ $('log').textContent=m+'\n'+$('log').textContent; };
-function exec(){ const k=$('key').value, a=Math.round(+$('amt').value*100), f=$('from').value, t=$('to').value, r=$('ref').value.trim();
+async function api(m,path,body,key){ const r=await fetch(API+path,{method:m,headers:{'content-type':'application/json',...(key?{'idempotency-key':key}:{})},body:body?JSON.stringify(body):undefined}); let j={}; try{ j=await r.json(); }catch{} return {status:r.status,j}; }
+async function seed(){ if(seeded) return; $('mst').textContent='waking the server...'; for(const n of names) await api('POST','/accounts',{id:n}); await api('POST','/deposits',{account:'alice',amount:500000},'seed-a'); await api('POST','/deposits',{account:'bob',amount:200000},'seed-b'); seeded=true; $('mst').textContent='connected to '+API.replace('https://',''); }
+function params(){ return {k:$('key').value, a:Math.round(+$('amt').value*100), f:$('from').value, t:$('to').value, r:$('ref').value.trim()}; }
+function exec(){ const {k,a,f,t,r}=params();
  switch($('op').value){case 'transfer':return L.transfer(k,f,t,a);case 'deposit':return L.deposit(k,f,a);case 'withdraw':return L.withdraw(k,f,a);case 'authorize':return L.authorize(k,f,a);case 'capture':return L.capture(k,r,t);case 'refund':return L.refund(k,r);} }
-function go(){ try{ const x=exec(); log((x.replayed?'REPLAYED (no new money moved) ':'OK ')+JSON.stringify(x.tx?.id||x.hold?.id)); }catch(e){ log('ERROR '+(e.code||e.message)+(e.message!==e.code?': '+e.message:'')); } draw(); }
-function draw(){ $('bal').tBodies[0].innerHTML=names.map(n=>`<tr><td>${n}</td><td>${rs(L.balance(n))}</td><td>${rs(L.available(n))}</td></tr>`).join('');
- const au=L.audit(); $('audit').innerHTML=`Audit: ${au.entries} entries, sum = ${au.total} → <b class="${au.ok?'up':'dn'}">${au.ok?'balanced':'BROKEN'}</b>`;
+function remote(){ const {k,a,f,t,r}=params();
+ switch($('op').value){case 'transfer':return api('POST','/transfers',{from:f,to:t,amount:a},k);case 'deposit':return api('POST','/deposits',{account:f,amount:a},k);case 'withdraw':return api('POST','/withdrawals',{account:f,amount:a},k);case 'authorize':return api('POST','/authorizations',{account:f,amount:a},k);case 'capture':return api('POST','/captures',{holdId:r,to:t},k);case 'refund':return api('POST','/refunds',{txId:r},k);} }
+async function go(){
+ if(live){ try{ await seed(); const {status,j}=await remote(); if(status>=400) log('ERROR '+status+' '+(j.error||'')+(j.message?': '+j.message:'')); else log((j.replayed?'REPLAYED (no new money moved) ':'OK ')+JSON.stringify(j.tx?.id||j.hold?.id)+' [HTTP '+status+']'); }catch(e){ log('network error: '+e.message); } return draw(); }
+ try{ const x=exec(); log((x.replayed?'REPLAYED (no new money moved) ':'OK ')+JSON.stringify(x.tx?.id||x.hold?.id)); }catch(e){ log('ERROR '+(e.code||e.message)+(e.message!==e.code?': '+e.message:'')); } draw(); }
+async function draw(){
+ if(live){ try{ await seed(); const acc=await Promise.all(names.map(n=>api('GET','/accounts/'+n))); const au=(await api('GET','/audit')).j; const jr=(await api('GET','/journal')).j;
+  $('bal').tBodies[0].innerHTML=names.map((n,i)=>`<tr><td>${n}</td><td>${rs(acc[i].j.balance)}</td><td>${rs(acc[i].j.available)}</td></tr>`).join('');
+  $('audit').innerHTML=`Audit (server): ${au.entries} entries, sum = ${au.total} \u2192 <b class="${au.ok?'up':'dn'}">${au.ok?'balanced':'BROKEN'}</b>`;
+  $('j').tBodies[0].innerHTML=jr.map(e=>`<tr><td>${e.id}</td><td>${e.txId}</td><td>${e.type}</td><td>${e.account}</td><td class="${e.amount>0?'up':'dn'}">${rs(e.amount)}</td></tr>`).join(''); }catch(e){ $('mst').textContent='server not reachable: '+e.message; } return; }
+ $('bal').tBodies[0].innerHTML=names.map(n=>`<tr><td>${n}</td><td>${rs(L.balance(n))}</td><td>${rs(L.available(n))}</td></tr>`).join('');
+ const au=L.audit(); $('audit').innerHTML=`Audit: ${au.entries} entries, sum = ${au.total} \u2192 <b class="${au.ok?'up':'dn'}">${au.ok?'balanced':'BROKEN'}</b>`;
  $('j').tBodies[0].innerHTML=L.entries.slice(-12).reverse().map(e=>`<tr><td>${e.id}</td><td>${e.txId}</td><td>${L.txs.get(e.txId).type}</td><td>${e.account}</td><td class="${e.amount>0?'up':'dn'}">${rs(e.amount)}</td></tr>`).join(''); }
-$('run').onclick=go; $('newkey').onclick=nk; $('dbl').onclick=()=>{go();go();};
-$('flaky').onclick=async()=>{ const k=$('key').value; let fails=0; const a=Math.round(+$('amt').value*100), f=$('from').value, t=$('to').value;
+$('mode').onchange=()=>{ live=$('mode').value==='live'; $('mst').textContent=live?'':'' ; draw(); };
+$('run').onclick=go; $('newkey').onclick=nk; $('dbl').onclick=async()=>{ await go(); await go(); };
+$('flaky').onclick=async()=>{ const k=$('key').value; let fails=0; const {a,f,t}=params();
  // The "network" drops the response of the first 2 calls AFTER the server applied them. Retrying with the same key is safe.
- try{ const r=await withRetry(async(i)=>{ const x=L.transfer(k,f,t,a); if(i<2){ fails++; log(`attempt ${i+1}: server applied it but response was lost (${x.replayed?'replay':'first apply'})`); throw new Error('timeout'); } return x; },{base:150,retries:4}); log(`attempt ${fails+1}: success, replayed=${r.replayed}. Money moved once.`); }catch(e){ log('gave up: '+e.message); } draw(); };
+ try{ if(live) await seed(); const r=await withRetry(async(i)=>{ const x=live?(await api('POST','/transfers',{from:f,to:t,amount:a},k)).j:L.transfer(k,f,t,a); if(i<2){ fails++; log(`attempt ${i+1}: server applied it but response was lost (${x.replayed?'replay':'first apply'})`); throw new Error('timeout'); } return x; },{base:150,retries:4}); log(`attempt ${fails+1}: success, replayed=${r.replayed}. Money moved once.`); }catch(e){ log('gave up: '+e.message); } draw(); };
 draw();
 </script></body></html>
